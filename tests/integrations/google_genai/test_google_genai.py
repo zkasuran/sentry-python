@@ -866,6 +866,17 @@ def test_streaming_generate_content(
         assert (
             chat_span["attributes"][SPANDATA.GEN_AI_REQUEST_MODEL] == "gemini-1.5-flash"
         )
+
+        # Response id and served model version come from the chunks, like the
+        # non-streaming path takes them from the response
+        assert (
+            chat_span["attributes"][SPANDATA.GEN_AI_RESPONSE_ID]
+            == "response-id-stream-123"
+        )
+        assert (
+            chat_span["attributes"][SPANDATA.GEN_AI_RESPONSE_MODEL]
+            == "gemini-1.5-flash"
+        )
     else:
         events = capture_events()
 
@@ -916,6 +927,80 @@ def test_streaming_generate_content(
 
         # Verify model name
         assert chat_span["data"][SPANDATA.GEN_AI_REQUEST_MODEL] == "gemini-1.5-flash"
+
+        # Response id and served model version come from the chunks, like the
+        # non-streaming path takes them from the response
+        assert (
+            chat_span["data"][SPANDATA.GEN_AI_RESPONSE_ID] == "response-id-stream-123"
+        )
+        assert chat_span["data"][SPANDATA.GEN_AI_RESPONSE_MODEL] == "gemini-1.5-flash"
+
+
+@pytest.mark.asyncio
+async def test_async_streaming_response_id_and_model(
+    sentry_init,
+    capture_events,
+    mock_genai_client,
+):
+    """The async streaming path reports the response id and served model too."""
+    sentry_init(
+        integrations=[GoogleGenAIIntegration(include_prompts=True)],
+        traces_sample_rate=1.0,
+        send_default_pii=True,
+        stream_gen_ai_spans=False,
+        trace_lifecycle="static",
+    )
+
+    # Only the first chunk carries the metadata, so a later chunk must not clear it.
+    stream_chunks = [
+        {
+            "candidates": [
+                {"content": {"role": "model", "parts": [{"text": "Hello! "}]}}
+            ],
+            "responseId": "response-id-async-stream-456",
+            "modelVersion": "gemini-1.5-flash-002",
+        },
+        {
+            "candidates": [
+                {
+                    "content": {"role": "model", "parts": [{"text": "world."}]},
+                    "finishReason": "STOP",
+                }
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 5,
+                "totalTokenCount": 15,
+            },
+        },
+    ]
+
+    async def mock_async_stream(*args, **kwargs):
+        for chunk in stream_chunks:
+            yield create_mock_http_response(chunk)
+
+    events = capture_events()
+
+    with mock.patch.object(
+        mock_genai_client._api_client,
+        "async_request_streamed",
+        return_value=mock_async_stream(),
+    ), start_transaction(name="google_genai_async_stream"):
+        stream = await mock_genai_client.aio.models.generate_content_stream(
+            model="gemini-1.5-flash", contents="Stream me a response"
+        )
+        collected_chunks = [chunk async for chunk in stream]
+
+    assert len(collected_chunks) == 2
+
+    (event,) = events
+    (chat_span,) = event["spans"]
+
+    assert chat_span["data"][SPANDATA.GEN_AI_RESPONSE_STREAMING] is True
+    assert (
+        chat_span["data"][SPANDATA.GEN_AI_RESPONSE_ID] == "response-id-async-stream-456"
+    )
+    assert chat_span["data"][SPANDATA.GEN_AI_RESPONSE_MODEL] == "gemini-1.5-flash-002"
 
 
 @pytest.mark.parametrize("span_streaming", [True, False])

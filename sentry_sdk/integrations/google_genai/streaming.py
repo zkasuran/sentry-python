@@ -87,6 +87,12 @@ def accumulate_streaming_response(
             else element_wise_usage_max(usage_data, chunk_usage_data)
         )
 
+        # Gemini repeats the response id and the served model version on every
+        # chunk, but keep the last non-None value so a chunk that omits either
+        # one does not discard it.
+        response_id = getattr(chunk, "response_id", None) or response_id
+        model = getattr(chunk, "model_version", None) or model
+
     accumulated_response = AccumulatedResponse(
         text="".join(accumulated_text),
         finish_reasons=finish_reasons,
