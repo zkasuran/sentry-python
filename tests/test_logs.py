@@ -711,7 +711,13 @@ def test_log_attributes_override_scope_attributes(sentry_init, capture_items):
 
 @minimum_python_37
 def test_log_array_attributes(sentry_init, capture_envelopes):
-    """Test homogeneous list and tuple attributes, and fallback for inhomogeneous collections."""
+    """List and tuple log attributes are JSON-encoded to strings.
+
+    The Sentry logs product does not surface the ``array`` type yet, so an array
+    on a log is not visible to the user. We encode arrays as JSON strings so the
+    value stays queryable. Inhomogeneous collections are already stringified by
+    ``format_attribute``.
+    """
 
     sentry_init(enable_logs=True)
 
@@ -739,12 +745,12 @@ def test_log_array_attributes(sentry_init, capture_envelopes):
     serialized_attributes = item.payload.json["items"][0]["attributes"]
 
     assert serialized_attributes["string_list"] == {
-        "value": ["value1", "value2"],
-        "type": "array",
+        "value": '["value1", "value2"]',
+        "type": "string",
     }
     assert serialized_attributes["int_tuple"] == {
-        "value": [3, 2, 1, 4],
-        "type": "array",
+        "value": "[3, 2, 1, 4]",
+        "type": "string",
     }
     assert serialized_attributes["inhomogeneous_tuple"] == {
         "value": "(3, 2.0, 1, 4)",
@@ -752,17 +758,62 @@ def test_log_array_attributes(sentry_init, capture_envelopes):
     }
 
     assert serialized_attributes["float_list"] == {
-        "value": [3.0, 3.5, 4.2],
-        "type": "array",
+        "value": "[3.0, 3.5, 4.2]",
+        "type": "string",
     }
     assert serialized_attributes["bool_tuple"] == {
-        "value": [False, False, True],
-        "type": "array",
+        "value": "[false, false, true]",
+        "type": "string",
     }
     assert serialized_attributes["inhomogeneous_list"] == {
         "value": "[3.2, True, None]",
         "type": "string",
     }
+
+
+@minimum_python_37
+def test_log_list_attributes_not_dropped(sentry_init, capture_envelopes):
+    """Homogeneous list attributes reach the log item as a queryable string.
+
+    Regression test for #6441. The logs product does not surface array-typed
+    attributes yet, so a list is JSON-encoded to a string rather than sent as
+    ``type: array`` where it would not be visible to the user.
+    """
+
+    sentry_init(enable_logs=True)
+
+    envelopes = capture_envelopes()
+
+    sentry_sdk.logger.info(
+        "workflow_engine processed event",
+        attributes={
+            "workflow_ids": [101, 202, 303],
+            "rule_names": ["high_cpu", "oom"],
+            "organization_id": 42,
+        },
+    )
+
+    get_client().flush()
+
+    assert len(envelopes) == 1
+    item = envelopes[0].items[0]
+    serialized_attributes = item.payload.json["items"][0]["attributes"]
+
+    assert serialized_attributes["workflow_ids"] == {
+        "value": "[101, 202, 303]",
+        "type": "string",
+    }
+    assert serialized_attributes["rule_names"] == {
+        "value": '["high_cpu", "oom"]',
+        "type": "string",
+    }
+    # Scalars are unaffected.
+    assert serialized_attributes["organization_id"] == {
+        "value": 42,
+        "type": "integer",
+    }
+    # Nothing on a log should go out as the array type, which is not surfaced.
+    assert all(attr["type"] != "array" for attr in serialized_attributes.values())
 
 
 @minimum_python_37

@@ -30,7 +30,8 @@ class LogBatcher(Batcher["Log"]):
             "level": str(item["severity_text"]),
             "body": str(item["body"]),
             "attributes": {
-                k: serialize_attribute(v) for (k, v) in item["attributes"].items()
+                k: serialize_attribute(v, stringify_arrays=True)
+                for (k, v) in item["attributes"].items()
             },
         }
 

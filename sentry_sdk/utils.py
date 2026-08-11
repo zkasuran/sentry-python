@@ -2155,8 +2155,18 @@ def format_attribute(val: "Any") -> "AttributeValue":
     return safe_repr(val)
 
 
-def serialize_attribute(val: "AttributeValue") -> "SerializedAttributeValue":
-    """Serialize attribute value to the transport format."""
+def serialize_attribute(
+    val: "AttributeValue", stringify_arrays: bool = False
+) -> "SerializedAttributeValue":
+    """Serialize attribute value to the transport format.
+
+    The Sentry logs product does not surface the ``array`` attribute type yet.
+    The attributes spec notes that array-typed attributes are "not yet visible
+    in the Sentry UI", so a list sent on a log does not show up for the user.
+    Callers on the logs path pass ``stringify_arrays=True`` to encode arrays as
+    JSON strings, which keeps the value visible through the existing string
+    support.
+    """
     if isinstance(val, bool):
         return {"value": val, "type": "boolean"}
     if isinstance(val, int):
@@ -2168,11 +2178,15 @@ def serialize_attribute(val: "AttributeValue") -> "SerializedAttributeValue":
 
     if isinstance(val, list):
         if not val:
+            if stringify_arrays:
+                return {"value": json.dumps(val), "type": "string"}
             return {"value": [], "type": "array"}
 
         # Only lists of elements of a single type are supported
         ty = type(val[0])
         if ty in (int, str, bool, float) and all(type(v) is ty for v in val):
+            if stringify_arrays:
+                return {"value": json.dumps(val), "type": "string"}
             return {"value": val, "type": "array"}
 
     # Coerce to string if we don't know what to do with the value. This should
